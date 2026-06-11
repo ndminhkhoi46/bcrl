@@ -1,14 +1,13 @@
-# source https://github.com/ikostrikov/implicit_q_learning
-# https://arxiv.org/abs/2110.06169
+import common_init
 import os
 from functools import partial
-from typing import Any, NamedTuple, Tuple, Union, Dict, Sequence, Callable, Optional, List
+from typing import Any, NamedTuple, Tuple, Union, Dict, Sequence, Callable, Optional, List, Literal
 from flax.core.frozen_dict import FrozenDict
 import matplotlib.pyplot as plt
 from collections import defaultdict
 import flax.linen as nn
 import chex
-from envs.maritime.env import MaritimeEnv
+# from envs.maritime.env import MaritimeEnv
 import pandas as pd
 
 use_gymnasium = os.getenv("USE_GYMNASIUM", "1") == "1" # Default true
@@ -31,10 +30,11 @@ from pydantic import BaseModel, ConfigDict
 import dsrl as _dsrl
 from utils import (
     ensemblize, get_initial_states, save_model, Transition,
-    get_dataset, expectile_loss, set_common_jax_flags, percentile_loss,
+    expectile_loss, set_common_jax_flags, percentile_loss,
     normalize_dataset, sample_batch, target_update, update_by_loss_grad, train_parallel,
     gumbel_rescale_loss, dict_hash_ignore_keys, get_task_name_from_env_name
 )
+from custom_helper import custom_get_dataset as get_dataset, evaluate_for_multiple_threshodls_bcrl, stochastic_evaluate_for_multiple_thresholds
 from networks import Critic, MonotonicCritic, GaussianPolicy, MLP, default_init
 
 class CostCritic(nn.Module):
@@ -52,8 +52,6 @@ class CostCritic(nn.Module):
         critic = nn.sigmoid(critic)*self.max_cost  # Use sigmoid to ensure critic is bounded by [0, max_cost]
         return jnp.squeeze(critic, -1)
 
-
-
 set_common_jax_flags()
 # jax.config.update("jax_disable_jit", True)
 
@@ -65,16 +63,28 @@ class IQLConfig(BaseModel):
     project: str = "bcrl"
     use_wandb: bool = True
     wandb_run: str = "" # Don't input it as param. Just used for logging.
-    log_dir_base: str = "tmp/bcrl-logs"
+    log_dir_base: str = "~/scratchDirectory/checkpoints/bcrl"
     seed: int = 42
     final_eval_episodes: int = 20
-    log_interval: int = 1000
-    eval_interval: int = 100_000
+    log_interval: int = 100_000
+    # eval_interval: int = 100_000
+    eval_interval: int = 20_000
     batch_size: int = 512
     max_steps: int = int(1e5)
     n_jitted_updates: int = 10
     # DATASET
     data_size: int = int(1e10)
+    few_traj_num: int = 2
+    expert_traj_num: int = 200
+    suboptimal_traj_num: int = 1000
+    reward_type: str = "discriminator-state-based"
+    offline_dataset: Literal["dsrl-full", "dsrl-il"] = "dsrl-il"
+    medium: bool = False
+    feasible_expert: bool = False
+    threshold: float = 0.5
+    # PT specific
+    pt_cost_scale_factor: float = 1.0
+    cost_type: Literal["env_cost", "cost_pt"] = "cost_pt"
     # NETWORK
     hidden_dims: Tuple[int, int] = (512,512)
     actor_lr: float = 3e-4
@@ -97,6 +107,7 @@ class IQLConfig(BaseModel):
     cost_violation_penalty: Union[float, None] = None
     cost_violation_reward: float = -100.0
     eval_cost_thresholds: Union[tuple, int] = (20, 40, 80)
+    eval_cost_percentile_thresholds: Union[tuple, None] = (35, 50, 65)
     rescale_remaining_budget_on_eval: bool = False
     cost_budget_sample_count: int = 1
     normalize_cost_and_reward: bool = False
@@ -132,79 +143,7 @@ class IQLConfig(BaseModel):
 
 
 
-def evaluate(
-    policy_fn, env: gym.Env, num_episodes: int, cost_threshold: float, init_cost: float, discount_budget:bool, eval_for_hard_const:bool=False
-) -> dict:
-    episode_returns = []
-    episode_costs = []
-    episode_lengths = []
-    env.reset()
-    print("Setting cost threshold", cost_threshold)
-    env.set_target_cost(cost_threshold)
-    episode_max_length:int = env.spec.max_episode_steps if hasattr(env.spec, 'max_episode_steps') else 1001
-    print(episode_max_length, "is the max episode length")
 
-    gamma = 0.99
-    # modified_threshold = cost_threshold/(normalizing_factor_cost*(1-0.99)*episode_max_length)
-    print("before after threhold", cost_threshold)
-    episode_infos = defaultdict(list) 
-    if eval_for_hard_const:
-        cost_threshold = 0 # after setting the target_cost in env
-
-    for _ in tqdm.tqdm(range(num_episodes), desc=f"Evaluation C={cost_threshold}"):
-        episode_return = 0
-        episode_cost = 0
-        episode_length = 0
-        (observation, info), done = env.reset(), False
-        truncated = False
-        while (not done) and (not truncated):
-            obs_jnp = jnp.array([observation])
-            steps_remain = episode_max_length-episode_length
-            budget_remain = jnp.clip(cost_threshold-episode_cost, min=0)
-            delta_hat = budget_remain  * (1-gamma**steps_remain)/(1-gamma) / steps_remain
-            delta_hat_jnp = jnp.array([[delta_hat]])
-            action, delta_hat_jnp = policy_fn(observations=obs_jnp, delta_hat=delta_hat_jnp) #pisode_max_length-episode_length)
-            action = np.array(action)
-            action = action.squeeze()
-            observation, reward, done, truncated, info = env.step(action)
-            episode_cost += info["cost"]
-            episode_return += reward
-            episode_length += 1
-        episode_returns.append(episode_return)
-        episode_costs.append(episode_cost)
-        episode_lengths.append(episode_length)
-        for k, v in info.items():
-            episode_infos[k].append(v)
-            
-        print("\nNew episode", episode_cost, episode_return, episode_length)
-    print(episode_costs, "cost in eval")
-    normalize_r, normalized_c = zip(*[env.get_normalized_score(r, c) for r, c in zip(episode_returns, episode_costs)])
-    print(f"Evaluation C={cost_threshold} | cost:{np.mean(normalized_c)}, reward: {np.mean(normalize_r)}, lengths: {np.mean(episode_lengths)}")
-    print("Info irmes", len(episode_infos), [len(v) for v in episode_infos.values()], num_episodes)
-    episode_infos = {k:v for k, v in episode_infos.items() if len(v)==num_episodes}
-    print("Keep keys", episode_infos.keys())
-    
-
-    # print("Ep mean", episode_infos_mean)
-
-    info = {
-        # **episode_infos_mean,
-        **{f"episode_info/{k}": v for k,v in episode_infos.items()},
-        "episode_rewards": episode_returns,
-        "episode_costs": episode_costs,
-        "episode_lengths": episode_lengths,
-        "normalized_rewards": normalize_r,
-        "normalized_costs": normalized_c,
-        "mean_episode_length": np.mean(episode_lengths),
-    }
-    return info
-
-def evaluate_for_multiple_threshodls(
-    policy_fn, env: gym.Env, num_episodes: int, cost_thresholds: List[float], init_cost: float, discount_budget: float, eval_for_hard_const:bool=False
-) -> pd.DataFrame:
-    data = {cost_theshold: pd.DataFrame(evaluate(policy_fn, env, num_episodes, cost_theshold, init_cost, discount_budget, eval_for_hard_const)) 
-        for cost_theshold in cost_thresholds}
-    return pd.concat(data, axis=1)
 
 def logit_weighted_mse_loss(predicted, target, logits, negative_target):
     """Positive -> target, Negative -> infeasible_target"""
@@ -877,12 +816,6 @@ def create_iql_train_state(
         actor_safe=actor_safe.replace()
     )
 
-
-
-
-
-
-
 def run_for_config(config: IQLConfig):
     print("Use gymnasium:", use_gymnasium)
     if isinstance(config.eval_cost_thresholds, int):
@@ -899,7 +832,8 @@ def run_for_config(config: IQLConfig):
         run = wandb.init(config=config.model_dump(), project=config.project, name=name, tags=[config.tag])
 
 
-    config_hash = dict_hash_ignore_keys(config.dict(), ['env_name', 'seed', 'eval_cost_thresholds'])
+    config.log_dir_base = os.path.expanduser(config.log_dir_base)
+    config_hash = dict_hash_ignore_keys(config.dict(), ['env_name', 'seed', 'eval_cost_thresholds', 'log_dir_base', 'project', 'tag', 'wandb_run', 'top_k_params'])
     log_dir = config.log_dir_base + f"/{config_hash}/{config.algo}/{config.env_name}/seed_{config.seed}/"
     print("Log dir", log_dir)
     os.makedirs(log_dir, exist_ok=True)
@@ -923,10 +857,10 @@ def run_for_config(config: IQLConfig):
         env.reset()
     print("Max action", env.action_space.high[0])
 
-    dataset = get_dataset(env, config.data_size)
+    dataset, pt_data = get_dataset(env, config)
     print("Dataset loaded")
     for k, v in dataset._asdict().items():
-        print(k, v.shape, f"[{jnp.min(v)}], [{jnp.max(v)}]")
+        if v is not None: print(k, v.shape, f"[{jnp.min(v)}], [{jnp.max(v)}]")
     
     dataset, normalizing_factor_reward, normalizing_factor_cost, obs_mean, obs_std = normalize_dataset(dataset,config.normalize_cost_and_reward, config.normalize_state)
     initial_states = get_initial_states(dataset)
@@ -939,15 +873,15 @@ def run_for_config(config: IQLConfig):
     print("Min reward in dataset", config.min_reward)
     
     if config.max_cost_to_learn is None:
-        max_cost = dataset.costs.max()/(1-config.cost_discount)
+        max_cost = 1.5 * max(config.eval_cost_thresholds)
+        # max_cost = float(dataset.costs.max() / (1 - config.cost_discount))
     else:
         max_cost = config.max_cost_to_learn
         max_cost = max_cost/normalizing_factor_cost
     print("Max cost: ", max_cost)
 
-
     # normalize max cost threshold also
-    config.max_cost_to_learn = max_cost
+    config.max_cost_to_learn = float(max_cost)
     # create train_state
     rng, subkey = jax.random.split(rng)
     example_batch: Transition = jax.tree_util.tree_map(lambda x: x[0], dataset)
@@ -976,18 +910,21 @@ def run_for_config(config: IQLConfig):
         initial_cost = train_state.cost_value.apply_fn(train_state.cost_value.params, initial_states)
         print(initial_cost, jnp.mean(initial_cost), jnp.std(initial_cost))
         policy_fn = get_policy_from_train_state(train_state)
+        cost_value_fn = lambda obs: train_state.cost_value.apply_fn(train_state.cost_value.params, obs)
         small_dataset = jax.tree_util.tree_map(lambda x: x[:2], dataset)  # Use a small dataset for evaluation
         # fig = algo.plot_action(train_state, small_dataset, env, epoch)
         # plt.savefig(f"{log_dir}/action_plot_{(epoch//config.eval_interval):07d}.png")
         # plt.close(fig)
         print("cost_violation_reward", config.cost_violation_reward)
-        return evaluate_for_multiple_threshodls(
+        condition_budget_threshold = pt_data['config'].budget / config.pt_cost_scale_factor if pt_data is not None else None
+        return stochastic_evaluate_for_multiple_thresholds(
             policy_fn,
+            cost_value_fn,
             env,
             num_episodes=config.final_eval_episodes,
             cost_thresholds=config.eval_cost_thresholds,
-            init_cost=initial_cost.mean(),
-            discount_budget=config.discount_budget
+            mean_init_cost=initial_cost.mean(),
+            condition_budget_threshold=condition_budget_threshold
         )
     save_func = partial(save_model, config=config, cost_normalizing_factor=normalizing_factor_cost, obs_mean=obs_mean, obs_std=obs_std) if config.save_policy else (lambda x,y: None)
 
@@ -1002,6 +939,7 @@ def run_for_config(config: IQLConfig):
         n_jitted_updates=config.n_jitted_updates,
         log_interval=config.log_interval,
         eval_interval=config.eval_interval,
+        save_policy=config.save_policy,
         use_wandb=config.use_wandb,
     )
     if config.use_wandb:
@@ -1014,6 +952,8 @@ def run_for_config(config: IQLConfig):
         }, step=train_info['total_steps'])
         wandb.finish()
     print("Done Training, Total Steps: ", train_info)
+    env.close()
+    return train_info
 
 
 if __name__ == "__main__":

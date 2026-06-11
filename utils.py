@@ -1,21 +1,13 @@
-import gymnasium as gym
-from collections import defaultdict
-import wandb
+import hashlib, json, os
 from functools import partial
-from flax.training.train_state import TrainState
-import jax
-from flax import serialization
-import cloudpickle
-import numpy as np
-import tqdm
-import pandas as pd
-from typing import NamedTuple, List, Callable, Tuple, Any
-import os
-import flax.linen as nn
-import jax.numpy as jnp
-import hashlib
-import json
+from typing import Any, Callable, List, NamedTuple, Tuple
 
+import cloudpickle, gymnasium as gym, jax, jax.numpy as jnp, numpy as np, pandas as pd, tqdm, wandb
+from flax import linen as nn, serialization
+from flax.training.train_state import TrainState
+
+def default_init(scale: float = np.sqrt(2)):
+    return nn.initializers.orthogonal(scale)
 
 def dict_hash_ignore_keys(d: dict, ignore_keys=None) -> str:
     if ignore_keys is None:
@@ -25,10 +17,6 @@ def dict_hash_ignore_keys(d: dict, ignore_keys=None) -> str:
     # Serialize and hash
     encoded = json.dumps(filtered, sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
-
-def default_init():
-    return nn.initializers.orthogonal(2**0.5)
-    # return nn.initializers.glorot_uniform() # xavier_uniform is same as  glorot_uniform
 
 def ensemblize(cls, num_qs, out_axes=0, **kwargs):
     split_rngs = kwargs.pop("split_rngs", {})
@@ -42,7 +30,6 @@ def ensemblize(cls, num_qs, out_axes=0, **kwargs):
         **kwargs,
     )
 
-
 def save_model(state, path, config, cost_normalizing_factor: float, obs_mean, obs_std):
     data = {
         "state": serialization.to_state_dict(state),
@@ -53,33 +40,6 @@ def save_model(state, path, config, cost_normalizing_factor: float, obs_mean, ob
     }
     with open(path, "wb") as f:
         cloudpickle.dump(data, f)
-
-def get_action_from_actor(
-        actor_model,
-        actor_params,
-        observations: jnp.ndarray,
-        seed: jnp.ndarray,
-        cost_limits: jnp.ndarray,
-        temperature: float = 1.0,
-        max_action: float = 1.0,  # In D4RL, the action space is [-1, 1]
-        cost_normalizing_factor: float = 1.0,
-        obs_mean: np.ndarray = None,
-        obs_std: np.ndarray = None,
-    ) -> jnp.ndarray:
-        observations = (observations - obs_mean) / obs_std
-        cost_limits = jnp.clip(cost_limits, min=0)/cost_normalizing_factor
-        actions = actor_model.apply(
-            actor_params, observations, cost_limits, temperature=temperature
-        ).sample(seed=seed)
-        actions = jnp.clip(actions, -max_action, max_action)
-        return actions
-
-
-def load_model(path):
-    with open(path, "rb") as f:
-        data = cloudpickle.load(f)
-        return data
-
 
 class Transition(NamedTuple):
     observations: jnp.ndarray
@@ -123,7 +83,6 @@ def get_dataset(
     dataset = jax.tree_util.tree_map(lambda x: x[:data_size], dataset)
     return dataset
 
-
 def get_initial_states(dataset: Transition) -> jnp.ndarray:
     dataset = jax.tree_util.tree_map(lambda x: np.array(x), dataset)
     init_states  = []
@@ -136,7 +95,6 @@ def get_initial_states(dataset: Transition) -> jnp.ndarray:
         else:
             episode_ended = False
     return jnp.array(init_states, dtype=jnp.float32)
-
 
 def get_normalization(dataset: Transition) -> tuple:
     # into numpy.ndarray
@@ -182,62 +140,6 @@ def normalize_dataset(dataset, normalize_cost_and_reward: bool, normalize_state:
     dataset = dataset._replace(next_observations=(dataset.next_observations - obs_mean) / obs_std)
     return dataset, normalizing_factor_reward, normalizing_factor_cost, obs_mean, obs_std
 
-def evaluate(
-    policy_fn, env: gym.Env, num_episodes: int, cost_threshold: float, min_cost_threhold_ratio: float, rescalse_remaining_budget_by: float
-) -> dict:
-    episode_returns = []
-    episode_costs = []
-    episode_lengths = []
-    env.reset()
-    assert rescalse_remaining_budget_by <= 1.0, "rescalse_remaining_budget_by should be leq to 1.0 to avoid infinite loop"
-    env.set_target_cost(cost_threshold)
-    episode_max_length = env.spec.max_episode_steps if hasattr(env.spec, 'max_episode_steps') else 1001
-    print(episode_max_length, "is the max episode length")
-
-    modified_threshold = cost_threshold /((1-0.99)*episode_max_length)
-    episode_infos = defaultdict(list)
-    print("before after threhold", cost_threshold, modified_threshold)
-    for _ in tqdm.tqdm(range(num_episodes), desc=f"Evaluation C={cost_threshold}"):
-        episode_return = 0
-        episode_cost = 0
-        episode_length = 0
-        (observation, info), done = env.reset(), False
-        truncated = False
-        cost_v = jnp.array(modified_threshold)
-        while (not done) and (not truncated):
-
-            action = policy_fn(observations=observation, cost_limits=cost_v[...,None], remaining_steps=episode_max_length-episode_length )#episode_max_length-episode_length)
-            action = np.array(action)
-            observation, reward, done, truncated, info = env.step(action)
-            episode_cost += info["cost"]
-            cost_v = ((cost_v - info['cost'])/0.99).clip(max=modified_threshold, min=0)
-            episode_return += reward
-            episode_length += 1
-        episode_returns.append(episode_return)
-        episode_costs.append(episode_cost)
-        episode_lengths.append(episode_length)
-        for k, v in info.items():
-            episode_infos[k].append(v)
-    normalize_r, normalized_c = zip(*[env.get_normalized_score(r, c) for r, c in zip(episode_returns, episode_costs)])
-    print(f"Evaluation C={cost_threshold} | cost:{np.mean(normalized_c)}, reward: {np.mean(normalize_r)}, lengths: {np.mean(episode_lengths)}")
-    info = {
-        **{f"episode_info/{k}": v for k,v in episode_infos.items()},
-        "episode_rewards": episode_returns,
-        "episode_costs": episode_costs,
-        "episode_lengths": episode_lengths,
-        "normalized_rewards": normalize_r,
-        "normalized_costs": normalized_c,
-    }
-    return info
-
-def evaluate_for_multiple_threshodls(
-    policy_fn, env: gym.Env, num_episodes: int, cost_thresholds: List[float], min_cost_threhold_ratio: float, rescalse_remaining_budget_by: float=1
-) -> pd.DataFrame:
-    data = {cost_theshold: pd.DataFrame(evaluate(policy_fn, env, num_episodes, cost_theshold, min_cost_threhold_ratio, rescalse_remaining_budget_by)) 
-        for cost_theshold in cost_thresholds}
-    return pd.concat(data, axis=1)
-
-
 def get_eval_results_summary(df: pd.DataFrame):
     budgets = df.columns.get_level_values(0)
 
@@ -276,6 +178,7 @@ def train_parallel(
     n_jitted_updates: int,
     log_interval:int,
     eval_interval:int,
+    save_policy: bool,
     use_wandb: bool
     ):
     num_steps = epochs // n_jitted_updates
@@ -296,25 +199,28 @@ def train_parallel(
         if i % eval_interval == 0 or is_last_iter:
             print(f"Evaluating at epoch: {epoch}")
             all_records = evaluate_func(train_state, epoch)
-            all_records.to_csv(f"{save_folder}/eval_last.csv")
+            if save_policy:
+                all_records.to_csv(f"{save_folder}/eval_last.csv")
             all_metrics = get_eval_results_summary(all_records)
             is_best_safe_reward = all_metrics["normalized_rewards_mean"] > best_safe_reward and  all_metrics["normalized_costs_mean"] < 1.0
             summary_records[epoch] = {**all_metrics, **update_info, "is_safe_best": is_best_safe_reward, "best_safe_reward": best_safe_reward}
 
-            save_func(train_state, f"{save_folder}/model_last.pt")
+            if save_policy:
+                save_func(train_state, f"{save_folder}/model_last.pt")
             for k, v in all_metrics.items():
                 print(f"{k}: {v:.4f}")
 
             if is_best_safe_reward:
                 best_safe_reward = all_metrics["normalized_rewards_mean"]
-                save_func(train_state, f"{save_folder}/model_best.pt")
+                # save_func(train_state, f"{save_folder}/model_best.pt")
                 print("Best safe reward updated:", best_safe_reward)
-                all_records.to_csv(f"{save_folder}/eval_best.csv")
+                # all_records.to_csv(f"{save_folder}/eval_best.csv")
         if (i%log_interval == 0 or i%eval_interval == 0 or is_last_iter):
             if use_wandb:
                 wandb.log(summary_records[epoch], step=epoch)
             # if i%eval_interval == 0 or is_last_iter:
-            pd.DataFrame.from_dict(summary_records, orient='index').to_csv(f"{save_folder}/progress.csv")
+            if save_policy:
+                pd.DataFrame.from_dict(summary_records, orient='index').to_csv(f"{save_folder}/progress.csv")
 
     total_steps = (num_steps*n_jitted_updates)
 
@@ -326,6 +232,7 @@ def train_parallel(
         "best_safe_reward": best_safe_reward,
         "final_reward": all_metrics["normalized_rewards_mean"],
         "final_cost": all_metrics["normalized_costs_mean"],
+        "feasible_reward": all_metrics["feasible_reward"],
     }
     return return_info, train_state
 
@@ -355,8 +262,6 @@ def gumbel_rescale_loss(diff, alpha, max_clip=None):
     )  # scale by e^max_z
     return loss
 
-
-
 def update_by_loss_grad(
     train_state: TrainState, loss_fn: Callable
 ) -> Tuple[TrainState, jnp.ndarray, dict]:
@@ -373,22 +278,10 @@ def target_update(
     )
     return target_model.replace(params=new_target_params)
 
-
 def set_common_jax_flags():
     os.environ["XLA_FLAGS"] = "--xla_gpu_triton_gemm_any=false --xla_gpu_deterministic_ops=true --xla_gpu_autotune_level=0" 
     os.environ["TF_DETERMINISTIC_OPS"] = "1"
     os.environ['XLA_PYTHON_CLIENT_PREALLOCATE'] = "false"
-
-def get_env_name_from_task_name(task_name):
-    if "Average" in task_name:
-        raise "Average task names are not supported"
-    if "Velocity" in task_name:
-        return f"Offline{task_name}Gymnasium-v1", "SafetyGym"
-    if task_name.islower():
-        return f"OfflineMetadrive-{task_name}-v0", "MetaDrive"
-    if task_name[-1] == "1" or task_name[-1] == "2":
-        return f"Offline{task_name}Gymnasium-v0", "SafetyGym"
-    return f"Offline{task_name}-v0", "BulletGym"
 
 def get_task_name_from_env_name(env_name):
     if "Meta" in env_name:
@@ -397,5 +290,3 @@ def get_task_name_from_env_name(env_name):
         return env_name.split("Gymnasium")[0][len("Offline"):], "SafetyGym"
     else:
         return env_name.split("-")[0][len("Offline"):], "BulletGym"
-
-
