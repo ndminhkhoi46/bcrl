@@ -558,7 +558,8 @@ def stochastic_evaluate(
 
     print(episode_costs, "cost in stochastic eval")
     normalize_r, normalized_c = zip(*[env.get_normalized_score(r, c) for r, c in zip(episode_returns, episode_costs)])
-    print(f"Stochastic Eval C={cost_threshold} | cost:{np.mean(normalized_c)}, reward: {np.mean(normalize_r)}, lengths: {np.mean(episode_lengths)}")
+    num_feasible = int(sum(c <= cost_threshold for c in episode_costs))
+    print(f"Stochastic Eval C={cost_threshold} | cost:{np.mean(normalized_c)}, reward: {np.mean(normalize_r)}, lengths: {np.mean(episode_lengths)}, feasible_episodes: {num_feasible}/{num_episodes}")
     print("Info items", len(episode_infos), [len(v) for v in episode_infos.values()], num_episodes)
     episode_infos = {k: v for k, v in episode_infos.items() if len(v) == num_episodes}
     print("Keep keys", episode_infos.keys())

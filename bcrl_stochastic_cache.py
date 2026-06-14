@@ -83,8 +83,8 @@ def run_for_config(config: IQLConfig):
     if config.finite_horizon_min is None:
         config.finite_horizon_min = 1
     if config.max_cost_to_learn is None:
-        config.max_cost_to_learn = 1.5 * float(max(config.eval_cost_thresholds))
-        # config.max_cost_to_learn = float(dataset.costs.max() / (1 - config.cost_discount))
+        # config.max_cost_to_learn = 1.5 * float(max(config.eval_cost_thresholds))
+        config.max_cost_to_learn = float(dataset.costs.max() / (1 - config.cost_discount))
 
     # Build a fresh train_state with the right shape, then restore params from cache
     rng = jax.random.PRNGKey(config.seed)

@@ -20,6 +20,7 @@ CMD_ROOT = "/common/home/users/d/dmk.nguyen.2024/*projects/*neurips/bcrl/group_r
 OUTPUT_FILE = f"bcrl_group_sync_{datetime.now().strftime('%d-%m-%H-%M-%S')}.txt"
 
 BASE_COMMAND = ["${env}", "USE_PREFERENCE_TRANSFORMER_COST=1", "python", CMD_ROOT, "${args}"]
+# TODO: https://github.com/janakact/safe-iql/tree/main/sweeps (not tuning beta, much faster, use after AAAI)
 
 BASE_CONFIG = {
    "method": "grid", 
@@ -37,7 +38,8 @@ BASE_CONFIG = {
 
         "cost_type": {"values": ["env_cost"]}, #, "cost_pt"
         "pt_cost_scale_factor": {"values": [1.0]},
-        "eval_cost_percentile_thresholds": {"values": ["[35, 50, 65]"]}, # Set to None to use cost thresholds instead of cost percentiles
+        "eval_cost_percentile_thresholds": {"values": ["[25, 50, 75]"]}, # Set to None to use cost thresholds instead of cost percentiles
+        # "eval_cost_percentile_thresholds": {"values": ["[35, 50, 65]"]}, # Set to None to use cost thresholds instead of cost percentiles
         "log_dir_base": {"values": ["~/scratchDirectory/checkpoints/bcrl"]},
         # "pt_cost_scale_factor": {"values": [1.0, 10.0, 100.0]},
 

@@ -87,7 +87,7 @@ def run_for_config(config: IQLGroupConfig):
         return None
 
 # seed_list = [2169, 3874, 1587]
-seed_list = [2169]
+seed_list = [0]
 
 def run_experiment(config: IQLGroupConfig):
     config.early_stop_threshold = -2 if config.reward_type == "01-label" else -0.5 # "01-label" not guaranteed to be safe, we prune to be efficient during hyperparameter search while avoiding selection bias

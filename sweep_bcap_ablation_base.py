@@ -20,7 +20,9 @@ BASE_CONFIG = {
         # "log_interval": {"values": [300_000]},
         # "final_eval_episodes": {"values": [20]},
         # "offline_dataset": {"values": ['dsrl-il']},
-        "seed": {"values": [2169, 3874, 1587]},
+        # "seed": {"values": [2169, 3874, 1587]},
+        "seed": {"values": [4894, 3874, 1587]},
+
         "policy_dropout_rate": {"values": [0.1]},
         # "cost_discount": {"values": [0.99]},
         # "discount": {"values": [0.99]},
@@ -35,7 +37,7 @@ BASE_CONFIG = {
         "${env}", "python", CMD_ROOT,
         "${args_no_hyphens}",
         "eval_cost_thresholds=[10, 20, 40]",
-        "eval_cost_percentile_thresholds=[35, 50, 65]"
+        "eval_cost_percentile_thresholds=[25, 50, 75]"
     ]
 }
 
@@ -74,24 +76,61 @@ ENV_SETTINGS = {
     }
 }
 
+# REWARD_CONFIGS = {
+#     "BulletGym": {
+#         "discriminator-state-based": {"beta": [0.1], "expectile": [0.8], "cost_expectile": [0.2]},
+#         "rewards": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
+#         "discriminator-log_odds": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
+#         "01-label": {"beta": 20.0,  "expectile": 0.6, "cost_expectile": 0.2},
+#     },
+#     "MetaDrive": {
+#         "discriminator-state-based": {"beta": [20.0], "expectile": [0.5], "cost_expectile": [0.4]},
+#         "rewards": {"beta": [20.0], "expectile": [0.5], "cost_expectile": [0.4]},
+#         "discriminator-log_odds":{"beta": 20.0, "expectile": 0.5, "cost_expectile": 0.3},
+#         "01-label": {"beta": 30.0, "expectile": 0.8, "cost_expectile": 0.3},
+#     },
+#     "SafetyGym": {
+#         "discriminator-state-based": {"beta": 1.0, "expectile": 0.8, "cost_expectile": 0.2},
+#         "rewards": {"beta": 30.0, "expectile": 0.6, "cost_expectile": 0.2},
+#         "discriminator-log_odds": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
+#         "01-label": {"beta": 30.0, "expectile": 0.7, "cost_expectile": 0.2}
+#     }
+# }
+
 REWARD_CONFIGS = {
+    # bcrl_sync_safetygym_main-result: 5cck6bb7
+    # bcrl_sync_metadrive_main-result: 3t8rl6qe
+    # bcrl_sync_bulletgym_main-result_01-label: qpvy3tp5
+
+    # bcrl_sync_safetygym_main-result: 3m04wj77
+    # bcrl_sync_metadrive_main-result: euchzsqt
+    # bcrl_sync_bulletgym_main-result_discriminator-log_odds: he9xjtgm
+
+    # bcrl_sync_safetygym_main-result: 1c682n4k
+    # bcrl_sync_metadrive_main-result: v57y4p2d
+    # bcrl_sync_bulletgym_main-result_rewards: mdcwh7nr
+
+    # bcrl_sync_safetygym_main-result: toeptx63
+    # bcrl_sync_metadrive_main-result: tebgqot4
+    # bcrl_sync_bulletgym_main-result_discriminator-state-based: g5tcdaok
+
     "BulletGym": {
-        "discriminator-state-based": {"beta": [0.1], "expectile": [0.8], "cost_expectile": [0.2]},
-        "rewards": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
-        "discriminator-log_odds": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
-        "01-label": {"beta": 20.0,  "expectile": 0.6, "cost_expectile": 0.2},
+        "discriminator-state-based": {"beta": [5.0], "expectile": [0.8], "cost_expectile": [0.2]},
+        "rewards": {"beta": 1.0, "expectile": 0.8, "cost_expectile": 0.2},
+        "discriminator-log_odds": {"beta": 0.1, "expectile": 0.8, "cost_expectile": 0.2},
+        "01-label": {"beta": 30.0,  "expectile": 0.8, "cost_expectile": 0.3},
     },
     "MetaDrive": {
-        "discriminator-state-based": {"beta": [20.0], "expectile": [0.5], "cost_expectile": [0.4]},
-        "rewards": {"beta": [20.0], "expectile": [0.5], "cost_expectile": [0.4]},
-        "discriminator-log_odds":{"beta": 20.0, "expectile": 0.5, "cost_expectile": 0.3},
-        "01-label": {"beta": 30.0, "expectile": 0.8, "cost_expectile": 0.3},
+        "discriminator-state-based": {"beta": [30.0], "expectile": [0.6], "cost_expectile": [0.3]},
+        "rewards": {"beta": [10.0], "expectile": [0.8], "cost_expectile": [0.5]},
+        "discriminator-log_odds":{"beta": 30.0, "expectile": 0.8, "cost_expectile": 0.4},
+        "01-label": {"beta": 10.0, "expectile": 0.8, "cost_expectile": 0.4},
     },
     "SafetyGym": {
-        "discriminator-state-based": {"beta": 1.0, "expectile": 0.8, "cost_expectile": 0.2},
-        "rewards": {"beta": 30.0, "expectile": 0.6, "cost_expectile": 0.2},
-        "discriminator-log_odds": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
-        "01-label": {"beta": 30.0, "expectile": 0.7, "cost_expectile": 0.2}
+        "discriminator-state-based": {"beta": 1.0, "expectile": 0.7, "cost_expectile": 0.2},
+        "rewards": {"beta": 30.0, "expectile": 0.7, "cost_expectile": 0.2},
+        "discriminator-log_odds": {"beta": 3.0, "expectile": 0.8, "cost_expectile": 0.2},
+        "01-label": {"beta": 20.0, "expectile": 0.7, "cost_expectile": 0.2}
     }
 }
 
@@ -121,7 +160,7 @@ def sweep_task_generator(env_group, group_cfg, reward_name, reward_cfg):
             **reward_cfg,
             **({"hidden_dims": ["[256, 256]"]} if env_group == "SafetyGym" else {})
         },
-        "command": env_prefix + ["python", CMD_ROOT, "${args_no_hyphens}", "eval_cost_thresholds=[10, 20, 40]", "eval_cost_percentile_thresholds=[35, 50, 65]"]
+        "command": env_prefix + ["python", CMD_ROOT, "${args_no_hyphens}", "eval_cost_thresholds=[10, 20, 40]", "eval_cost_percentile_thresholds=[25, 50, 75]"]
     }
 
 def run_filtered_ablation(target_reward_id, ablations, output_file):

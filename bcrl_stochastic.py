@@ -873,8 +873,8 @@ def run_for_config(config: IQLConfig):
     print("Min reward in dataset", config.min_reward)
     
     if config.max_cost_to_learn is None:
-        max_cost = 1.5 * max(config.eval_cost_thresholds)
-        # max_cost = float(dataset.costs.max() / (1 - config.cost_discount))
+        # max_cost = 1.5 * max(config.eval_cost_thresholds)
+        max_cost = float(dataset.costs.max() / (1 - config.cost_discount))
     else:
         max_cost = config.max_cost_to_learn
         max_cost = max_cost/normalizing_factor_cost
